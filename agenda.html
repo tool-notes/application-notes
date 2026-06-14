@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <title>Frise chronologique</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link href="https://unpkg.com/vis-timeline@7.7.0/styles/vis-timeline-graph2d.min.css" rel="stylesheet" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: Arial, sans-serif;
+    }
+    #timeline {
+      width: 100%;
+      height: 100%;
+      border: 1px solid #ccc;
+    }
+  </style>
+</head>
+<body>
+  <div id="timeline">Chargement…</div>
+
+  <script src="https://unpkg.com/vis-timeline@7.7.0/standalone/umd/vis-timeline-graph2d.min.js"></script>
+  <script>
+    const container = document.getElementById('timeline');
+    let timeline = null;
+    let dataset = null;
+
+    window.addEventListener('message', function(event) {
+      if (!event.data) return;
+
+      if (event.data.type === 'timelineData') {
+        const items = event.data.items || [];
+
+        if (timeline) {
+          dataset.clear();
+          dataset.add(items);
+        } else {
+          dataset = new vis.DataSet(items);
+          const options = {
+            locale: 'fr',
+            editable: false,
+            margin: { item: 10, axis: 5 },
+            orientation: 'bottom',
+            zoomMin: 1000 * 60 * 60 * 24 * 5,
+            zoomMax: 1000 * 60 * 60 * 24 * 365 * 2,
+          };
+          timeline = new vis.Timeline(container, dataset, options);
+
+          // Envoie l'ID de l'événement sélectionné au parent
+          timeline.on('select', function (props) {
+            const selectedId = props.items[0];
+            if (selectedId !== undefined) {
+              window.parent.postMessage({ type: 'timelineSelect', id: selectedId }, '*');
+            }
+          });
+        }
+      }
+
+      if (event.data.type === 'timelineFocus' && timeline && dataset) {
+        const focusId = event.data.id;
+        if (dataset.get(focusId)) {
+          timeline.setSelection(focusId);
+          timeline.focus(focusId);
+        }
+      }
+    });
+  </script>
+</body>
+</html>

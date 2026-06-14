@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <title>Système de notes simplifié v3 (#tags)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>
+    body { font-family: Arial, sans-serif; margin:0; padding:0; display:flex; flex-direction:column; height:100vh; }
+    #controls { background:#f4f4f4; padding:10px; display:flex; flex-wrap:wrap; align-items:center; gap:15px; }
+    #summary { background:#fffbe6; padding:8px; font-size:13px; margin:0 10px; border:1px solid #ffe58f; display:flex; align-items:center; justify-content:space-between; gap:10px; }
+    #summaryText { flex:1; }
+    #calendarContainer {
+      display: none;
+      height: 200px;
+      border-top: 1px solid #ccc;
+      margin: 10px;
+      resize: vertical;
+      overflow: auto;
+    }
+    #calendarContainer iframe { width:100%; height:100%; border:none; }
+    #content { flex:1; display:flex; overflow:hidden; }
+    #editorWrap { width:50%; height:100%; position:relative; }
+    #editor { width:100%; height:100%; }
+    #splitter { width:5px; cursor:col-resize; background:#ccc; }
+    #viewer { width:50%; padding:10px; box-sizing:border-box; font-family:monospace; font-size:14px; background:#fafafa; overflow-y:auto; white-space:pre-wrap; }
+    .checkbox-group label { margin-right:10px; cursor: pointer; }
+    .dropdown-group { display: flex; align-items: center; gap: 5px; position: relative; }
+    .dropdown-button { 
+      padding: 5px 10px; 
+      border: 1px solid #ddd; 
+      border-radius: 3px; 
+      background: white; 
+      cursor: pointer; 
+      min-width: 120px; 
+      max-width: 200px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .dropdown-button:hover { background: #f5f5f5; }
+    .dropdown-button::after { content: '▼'; font-size: 10px; margin-left: 5px; }
+    .dropdown-button.open::after { content: '▲'; }
+    .dropdown-content { 
+      display: none; 
+      position: absolute; 
+      top: 100%; 
+      left: 0; 
+      right: 0; 
+      background: white; 
+      border: 1px solid #ddd; 
+      border-top: none;
+      border-radius: 0 0 3px 3px;
+      max-height: 200px; 
+      overflow-y: auto; 
+      z-index: 1000;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+    }
+    .dropdown-content.show { display: block; }
+    .dropdown-item { padding: 5px 10px; cursor: pointer; display: flex; align-items: center; gap: 5px; }
+    .dropdown-item:hover { background: #f5f5f5; }
+    .dropdown-item input[type="checkbox"] { margin: 0; }
+    .tag { background:#d9f7be; padding:2px 5px; border-radius:3px; font-size:12px; margin-right:4px; display:inline-block; }
+    .entity-date { color:#fa541c; text-decoration:none; margin:0 2px; }
+    img.entity-img, video.entity-media, audio.entity-media { max-width:100%; margin:5px 0; display:block; }
+    a.entity-link { color:#1890ff; text-decoration:underline; display:inline-block; margin:2px 0; }
+    .ace_active-line { background-color: rgba(200, 200, 200, 0.3) !important; }
+    .entity.selected { background-color: rgba(100, 149, 237, 0.2); }
+    .entity { margin: 0px 0; padding: 4px 34px 4px 3px; border: 0.5px solid #ddd; border-radius: 3px; position:relative; min-height:26px; }
+    .copy-button { width:26px; height:26px; border:1px solid #d9d9d9; border-radius:3px; background:#fff; color:#555; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; padding:0; flex:0 0 auto; }
+    .copy-button:hover { background:#f5f5f5; border-color:#bfbfbf; }
+    .copy-button.copied { background:#f6ffed; border-color:#95de64; color:#389e0d; }
+    .copy-button svg { width:15px; height:15px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+    .editor-copy { position:absolute; top:8px; right:8px; z-index:5; }
+    .entity-copy { position:absolute; top:4px; right:4px; }
+    .entity.archived { opacity: 0.6; border-left: 3px solid #ccc; }
+    mark { background-color: #ffeb3b; padding: 1px 2px; border-radius: 2px; }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.4.12/ace.js"></script>
+  <script>ace.config.set("basePath","https://cdnjs.cloudflare.com/ajax/libs/ace/1.4.12/");</script>
+</head>
+<body>
+  <div id="controls">
+    <button id="saveBtn">Exporter (fichier)</button>
+    <button id="loadBtn">Importer (fichier)</button>
+    <label><input type="checkbox" id="showAll" checked> Tout afficher</label>
+    <input type="text" id="searchInput" placeholder="🔍 Rechercher..." style="padding: 5px; margin: 0 10px; border: 1px solid #ddd; border-radius: 3px; width: 200px;">
+    <label><input type="checkbox" id="showArchives"> Montrer archives</label>
+    <button id="toggleCalendar">Calendrier</button>
+    <div id="favContainer" class="checkbox-group"></div>
+    <div id="tagContainer" class="dropdown-group"></div>
+  </div>
+  <div id="summary">
+    <span id="summaryText">Chargement...</span>
+    <button id="copyVisibleBtn" class="copy-button" type="button" title="Copier le rendu visible" aria-label="Copier le rendu visible">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+    </button>
+  </div>
+  <div id="calendarContainer"><iframe src="agenda.html"></iframe></div>
+  <div id="content">
+    <div id="editorWrap">
+      <button id="copyRawBtn" class="copy-button editor-copy" type="button" title="Copier le texte brut" aria-label="Copier le texte brut">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+      </button>
+      <div id="editor"></div>
+    </div>
+    <div id="splitter"></div>
+    <div id="viewer"></div>
+  </div>
+  <input type="file" id="fileInput" accept=".txt" style="display:none" />
+
+  <script>
+    const aceEditor = ace.edit("editor");
+    aceEditor.setTheme("ace/theme/github");
+    aceEditor.session.setMode("ace/mode/text");
+    aceEditor.setOptions({ fontSize: "14px", wrap: true, showPrintMargin: false });
+    aceEditor.selection.on("changeCursor", () => {
+    if (suppressCursorEvent) return;
+
+    const cursorIndex = aceEditor.session.doc.positionToIndex(aceEditor.getCursorPosition());
+    const blocks = parseEntitiesPos(getText());
+    
+    const blockIndex = blocks.findIndex(b => cursorIndex >= b.start && cursorIndex <= b.end);
+
+    if (blockIndex !== -1 && blockIndex !== currentEntityIndex) {
+        currentEntityIndex = blockIndex;
+        highlightViewerBlock(blockIndex);
+        
+        const activeEntity = viewer.querySelector(`.entity[data-index="${blockIndex}"]`);
+        if (activeEntity) {
+            activeEntity.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+    }
+    });
+    const showAll = document.getElementById('showAll');
+    const searchInput = document.getElementById('searchInput');
+    const showArchives = document.getElementById('showArchives');
+    const saveBtn = document.getElementById('saveBtn');
+    const loadBtn = document.getElementById('loadBtn');
+    const fileInput = document.getElementById('fileInput');
+    const favContainer = document.getElementById('favContainer');
+    const tagContainer = document.getElementById('tagContainer');
+    const summaryText = document.getElementById('summaryText');
+    const copyVisibleBtn = document.getElementById('copyVisibleBtn');
+    const copyRawBtn = document.getElementById('copyRawBtn');
+    const viewer = document.getElementById('viewer');
+    const toggleCalendar = document.getElementById('toggleCalendar');
+    const calendarContainer = document.getElementById('calendarContainer');
+
+    let currentEntityIndex = null;
+    let currentMarker = null;
+    let suppressCursorEvent = false;
+    let searchTimeout = null;
+
+    function getText() { return aceEditor.getValue(); }
+    function setText(text) { aceEditor.setValue(text, -1); }
+
+    function parseEntitiesPos(text) {
+      const sep = /={3,}/g;
+      const out = [];
+      let last = 0, m;
+      while ((m = sep.exec(text))) {
+        const block = text.slice(last, m.index).trim();
+        if (block) out.push({ text: block, start: last, end: m.index });
+        last = sep.lastIndex;
+      }
+      const tail = text.slice(last).trim();
+      if (tail) out.push({ text: tail, start: last, end: text.length });
+      return out;
+    }
+
+    function extractTags(text) {
+      const normalTags = text.match(/#[\wÀ-ÿ_-]+/g) || [];
+      const archiveTags = (text.match(/\b(?:arch|archive|archives)\b/gi) || []).map(tag => tag.toLowerCase());
+      return Array.from(new Set([...normalTags, ...archiveTags])).sort();
+    }
+
+    function isArchiveBlock(block) {
+      return extractTags(block.text).some(tag => ['arch', 'archive', 'archives', '#arch', '#archive', '#archives'].includes(tag.toLowerCase()));
+    }
+
+    function parseConfig() {
+      window.favoriteTags = [];
+      getText().split(/={3,}/).forEach(block => {
+        if (block.includes('config')) {
+          block.split(/\r?\n/).forEach(line => {
+            if (line.startsWith('favoris=')) {
+              window.favoriteTags = line.slice(8).split(',').map(t => t.trim());
+            }
+          });
+        }
+      });
+    }
+
+    function buildCheckboxes(container, items, className) {
+      container.innerHTML = '';
+      items.forEach(item => {
+        const label = document.createElement('label');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox'; cb.value = item; cb.className = className;
+        label.append(cb, ' ' + item);
+        container.append(label);
+        cb.addEventListener('change', applyFilter);
+      });
+    }
+
+    function buildCustomDropdown(container, items, className, placeholder) {
+      container.innerHTML = '';
+      if (items.length === 0) return;
+      const label = document.createElement('label');
+      label.textContent = placeholder + ': ';
+      const dropdown = document.createElement('div');
+      dropdown.className = 'custom-dropdown';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'dropdown-button';
+      const span = document.createElement('span');
+      span.textContent = '-- Sélectionner --';
+      button.appendChild(span);
+      const content = document.createElement('div');
+      content.className = 'dropdown-content';
+      items.forEach(item => {
+        const itemDiv = document.createElement('div');
+        itemDiv.className = 'dropdown-item';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.value = item;
+        checkbox.className = className;
+        checkbox.addEventListener('change', () => {
+          updateDropdownButton(button, content, placeholder);
+          applyFilter();
+        });
+        const span = document.createElement('span');
+        span.textContent = item;
+        itemDiv.appendChild(checkbox);
+        itemDiv.appendChild(span);
+        content.appendChild(itemDiv);
+      });
+      button.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isOpen = content.classList.contains('show');
+        document.querySelectorAll('.dropdown-content').forEach(dc => dc.classList.remove('show'));
+        document.querySelectorAll('.dropdown-button').forEach(db => db.classList.remove('open'));
+        if (!isOpen) {
+          e.preventDefault();
+          content.classList.add('show');
+          button.classList.add('open');
+        }
+      });
+      dropdown.appendChild(button);
+      dropdown.appendChild(content);
+      label.appendChild(dropdown);
+      container.appendChild(label);
+      document.addEventListener('click', (e) => {
+        if (!dropdown.contains(e.target)) {
+          content.classList.remove('show');
+          button.classList.remove('open');
+        }
+      });
+      return dropdown;
+    }
+
+    function updateDropdownButton(button, content, placeholder) {
+      const checkedItems = [...content.querySelectorAll('input:checked')].map(cb => cb.value);
+      const span = button.firstElementChild;
+      if (checkedItems.length === 0) span.textContent = '-- Sélectionner --';
+      else if (checkedItems.length === 1) span.textContent = checkedItems[0];
+      else span.textContent = `${checkedItems.length} sélectionné(s)`;
+    }
+
+    function initCheckboxes() {
+      const prevFav = new Set([...document.querySelectorAll('.fav:checked')].map(cb => cb.value));
+      const prevTag = new Set([...document.querySelectorAll('.tagc:checked')].map(cb => cb.value));
+      buildCheckboxes(favContainer, window.favoriteTags, 'fav');
+      const blocksForTags = parseEntitiesPos(getText()).filter(block => showArchives.checked || !isArchiveBlock(block));
+      const allTags = extractTags(blocksForTags.map(block => block.text).join('\n'));
+      const nonFavoriteTags = allTags.filter(tag => !window.favoriteTags.includes(tag));
+      buildCustomDropdown(tagContainer, nonFavoriteTags, 'tagc', 'Tags');
+      document.querySelectorAll('.fav').forEach(cb => cb.checked = prevFav.has(cb.value));
+      document.querySelectorAll('.tagc').forEach(cb => cb.checked = prevTag.has(cb.value));
+      setTimeout(() => {
+        document.querySelectorAll('.custom-dropdown').forEach(dropdown => {
+          const button = dropdown.querySelector('.dropdown-button');
+          const content = dropdown.querySelector('.dropdown-content');
+          updateDropdownButton(button, content, 'Tags');
+        });
+      }, 10);
+    }
+
+    function highlightSearchTerm(text, searchTerm) {
+      if (!searchTerm) return text;
+      const regex = new RegExp(`(${searchTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
+      return text.replace(regex, '<mark>$1</mark>');
+    }
+
+    function renderToken(token, div, searchTerm = '') {
+      const create = (el, attr = {}) => Object.assign(document.createElement(el), attr);
+      if (/^!img:(\S+)/.test(token)) {
+        div.append(create('img', { src: token.slice(5), className: 'entity-img' }));
+      } else if (/^!file:(\S+)/.test(token)) {
+        const href = token.slice(6);
+        div.append(create('a', { href, download: '', textContent: href.split(/[\\/]/).pop(), className: 'entity-link' }));
+      } else if (/^!video:(\S+)/.test(token)) {
+        div.append(create('video', { src: token.slice(7), controls: true, className: 'entity-media' }));
+      } else if (/^!audio:(\S+)/.test(token)) {
+        div.append(create('audio', { src: token.slice(7), controls: true, className: 'entity-media' }));
+      } else if (/^!url:(\S+)/.test(token)) {
+        const href = token.slice(5);
+        div.append(create('a', { href, textContent: href, target: '_blank', className: 'entity-link' }));
+      } else if (/^#[\wÀ-ÿ_-]+/.test(token) || /^(?:arch|archive|archives)$/i.test(token)) {
+        div.append(create('span', { className: 'tag', textContent: token }));
+      } else if (/^d\d{8}/.test(token)) {
+        div.append(create('a', { href: 'agenda.html', textContent: token, className: 'entity-date' }));
+      } else {
+        const highlighted = highlightSearchTerm(token, searchTerm);
+        div.insertAdjacentHTML('beforeend', highlighted);
+      }
+    }
+
+    function toWindowsNewlines(text) {
+      return text.replace(/\r?\n/g, '\r\n');
+    }
+
+    function getRenderedEntityText(entity) {
+      const clone = entity.cloneNode(true);
+      clone.querySelectorAll('.copy-button').forEach(button => button.remove());
+      return (clone.innerText || clone.textContent || '').trim();
+    }
+
+    function getVisibleRenderedText() {
+      return toWindowsNewlines(
+        [...viewer.querySelectorAll('.entity')]
+          .map(getRenderedEntityText)
+          .filter(Boolean)
+          .join('\r\n\r\n')
+      );
+    }
+
+    function applyFilter() {
+      const text = getText();
+      const blocks = parseEntitiesPos(text);
+      const selFav = [...document.querySelectorAll('.fav:checked')].map(cb => cb.value);
+      const selTag = [...document.querySelectorAll('.tagc:checked')].map(cb => cb.value);
+      const searchTerm = searchInput.value.toLowerCase().trim();
+      const allTagsSelected = [...selFav, ...selTag];
+      let filtered = showArchives.checked ? blocks : blocks.filter(b => !isArchiveBlock(b));
+      if (!showAll.checked && allTagsSelected.length) {
+        filtered = filtered.filter(b => {
+          const bt = extractTags(b.text);
+          return allTagsSelected.some(t => bt.includes(t));
+        });
+      }
+      if (searchTerm) filtered = filtered.filter(b => b.text.toLowerCase().includes(searchTerm));
+      summaryText.textContent = `Total: ${blocks.length} | Visibles: ${filtered.length}`;
+      viewer.innerHTML = '';
+      filtered.forEach(b => {
+        const div = document.createElement('div');
+        div.className = 'entity';
+        div.dataset.index = blocks.indexOf(b);
+        if (isArchiveBlock(b)) div.classList.add('archived');
+        b.text.split(/(\s+)/).forEach(tok => renderToken(tok, div, searchTerm));
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'copy-button entity-copy';
+        copyBtn.title = 'Copier le rendu de ce bloc';
+        copyBtn.setAttribute('aria-label', 'Copier le rendu de ce bloc');
+        copyBtn.innerHTML = copyIconSvg();
+        copyBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          copyTextToClipboard(toWindowsNewlines(getRenderedEntityText(div)), copyBtn);
+        });
+        copyBtn.addEventListener('dblclick', (event) => event.stopPropagation());
+        div.appendChild(copyBtn);
+        viewer.appendChild(div);
+      });
+      viewer.querySelectorAll('.entity').forEach(div => {
+    // Clic simple : surligne et centre (mais ne force pas le focus clavier)
+    div.addEventListener('click', () => {
+      highlightBlock(parseInt(div.dataset.index));
+    });
+    
+    // Double clic : donne le focus à l'éditeur pour taper immédiatement
+    div.addEventListener('dblclick', () => {
+      highlightBlock(parseInt(div.dataset.index));
+      aceEditor.focus();
+    });
+  });
+    }
+
+    function copyIconSvg() {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+    }
+
+    async function copyTextToClipboard(text, button) {
+      if (!text) return;
+      let copied = false;
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(text);
+          copied = true;
+        }
+      } catch (err) {
+        copied = false;
+      }
+      if (!copied) {
+        try {
+          fallbackCopyText(text);
+        } catch (err) {
+          console.error('Copie impossible', err);
+          return;
+        }
+      }
+      if (button) {
+        button.classList.add('copied');
+        window.setTimeout(() => button.classList.remove('copied'), 700);
+      }
+    }
+
+    function fallbackCopyText(text) {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.left = '-9999px';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      textarea.remove();
+    }
+
+    function highlightBlock(index) {
+    const blocks = parseEntitiesPos(getText());
+    if (!blocks[index]) return;
+    currentEntityIndex = index;
+    highlightViewerBlock(index);
+    
+    const Range = ace.require("ace/range").Range;
+    if (currentMarker) aceEditor.session.removeMarker(currentMarker);
+    
+    // Calcul de la ligne de départ
+    const startRow = aceEditor.session.doc.indexToPosition(blocks[index].start, 0).row;
+    const endRow = aceEditor.session.doc.indexToPosition(blocks[index].end, 0).row + 1;
+    
+    const range = new Range(startRow, 0, endRow, 0);
+    currentMarker = aceEditor.session.addMarker(range, "ace_active-line", "line", true);
+
+    // --- AJOUT POUR LE CENTRAGE ---
+    // Déplace le curseur au début du bloc et centre l'éditeur sur cette ligne (true)
+    aceEditor.gotoLine(startRow + 1, 0, true);
+    }
+
+    function highlightViewerBlock(index) {
+      viewer.querySelectorAll('.entity').forEach(el => el.classList.remove('selected'));
+      const el = viewer.querySelector(`.entity[data-index="${index}"]`);
+      if (el) el.classList.add('selected');
+    }
+
+    toggleCalendar.addEventListener('click', () => {
+      const text = getText();
+      const blocks = parseEntitiesPos(text).filter(block => showArchives.checked || !isArchiveBlock(block));
+      const events = blocks.map((b, i) => {
+        const m = b.text.match(/d(\d{8})/);
+        if (!m) return null;
+        const [day, month, year] = [m[1].slice(0,2), m[1].slice(2,4), m[1].slice(4,8)];
+        return { id: i+1, start: `${year}-${month}-${day}`, content: b.text.replace(/\s*d\d{8}/g, '') };
+      }).filter(Boolean);
+      const iframe = calendarContainer.querySelector('iframe');
+      calendarContainer.style.display = (calendarContainer.style.display === 'block') ? 'none' : 'block';
+      if (calendarContainer.style.display === 'block') {
+        iframe.contentWindow.postMessage({ type: 'timelineData', items: events }, '*');
+      }
+    });
+
+    aceEditor.on('change', () => {
+      parseConfig();
+      initCheckboxes();
+      applyFilter();
+      const currentContent = getText();
+      if (currentContent.trim()) localStorage.setItem('notesData', currentContent);
+    });
+
+    showAll.addEventListener('change', applyFilter);
+    showArchives.addEventListener('change', () => {
+      initCheckboxes();
+      applyFilter();
+    });
+    copyRawBtn.addEventListener('click', () => {
+      copyTextToClipboard(getText(), copyRawBtn);
+    });
+    copyVisibleBtn.addEventListener('click', () => {
+      copyTextToClipboard(getVisibleRenderedText(), copyVisibleBtn);
+    });
+    searchInput.addEventListener('input', () => { clearTimeout(searchTimeout); searchTimeout = setTimeout(applyFilter, 300); });
+    saveBtn.onclick = () => {
+      const blob = new Blob([getText()], { type: 'text/plain' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'notes.txt'; a.click(); URL.revokeObjectURL(url);
+    };
+    loadBtn.onclick = () => fileInput.click();
+    fileInput.addEventListener('change', e => {
+      const reader = new FileReader();
+      reader.onload = () => setText(reader.result);
+      reader.readAsText(e.target.files[0]);
+    });
+
+    const stored = localStorage.getItem('notesData');
+    if (stored) setText(stored);
+    else setText(`config\nfavoris=#important,#perso\n\n===\nBloc 1 #important #projet d15072025 !img:https://via.placeholder.com/100\n===\nBloc 2 #perso #lecture d18072025 !url:https://example.com\n===\nBloc archivé arch #important d20072025 Contenu archivé`);
+    parseConfig(); initCheckboxes(); applyFilter(); highlightBlock(0);
+
+  // --- GESTION DU SÉPARATEUR (SPLITTER) ---
+let isDraggingSplitter = false;
+const splitter = document.getElementById('splitter');
+const editorDiv = document.getElementById('editorWrap');
+const viewerDiv = document.getElementById('viewer');
+const contentContainer = document.getElementById('content');
+
+splitter.addEventListener('mousedown', function(e) {
+  isDraggingSplitter = true;
+  document.body.style.cursor = 'col-resize';
+  // Empêche la sélection de texte accidentelle pendant le glissement
+  e.preventDefault(); 
+});
+
+document.addEventListener('mousemove', function(e) {
+  if (!isDraggingSplitter) return;
+  
+  // Calcule la nouvelle largeur en pourcentage
+  const containerWidth = contentContainer.offsetWidth;
+  let newEditorWidth = (e.clientX / containerWidth) * 100;
+  
+  // Limites pour ne pas écraser complètement une colonne (entre 10% et 90%)
+  if (newEditorWidth > 10 && newEditorWidth < 90) {
+    editorDiv.style.width = newEditorWidth + '%';
+    viewerDiv.style.width = (100 - newEditorWidth) + '%';
+    
+    // Indispensable pour qu'Ace Editor recalcule son affichage
+    aceEditor.resize(); 
+  }
+});
+
+document.addEventListener('mouseup', function() {
+  if (isDraggingSplitter) {
+    isDraggingSplitter = false;
+    document.body.style.cursor = 'default';
+  }
+});  
+  </script>
+</body>
+</html>
